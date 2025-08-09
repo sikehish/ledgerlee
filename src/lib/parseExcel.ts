@@ -4,8 +4,8 @@ export type Transaction = {
   date: Date;
   description: string;
   amount: number;
+  closingBalance: number;
 };
-
 
 function parseDateValue(value: any): Date | null {
   if (!value) return null;
@@ -17,7 +17,6 @@ function parseDateValue(value: any): Date | null {
     return new Date(parsed.y, parsed.m - 1, parsed.d);
   }
 
-  // DD/MM/YY or DD/MM/YYYY
   if (typeof value === "string") {
     const parts = value.trim().split(/[\/\-]/);
     if (parts.length === 3) {
@@ -25,7 +24,6 @@ function parseDateValue(value: any): Date | null {
       const month = parseInt(parts[1], 10) - 1;
       let year = parseInt(parts[2], 10);
 
-      // FIX: convert 2-digit years to 2000+
       if (year < 100) {
         year += 2000;
       }
@@ -36,11 +34,9 @@ function parseDateValue(value: any): Date | null {
     }
   }
 
-  // Fallback
   const d = new Date(value);
   return isNaN(d.getTime()) ? null : d;
 }
-
 
 export function parseExcel(file: File): Promise<Transaction[]> {
   return new Promise((resolve, reject) => {
@@ -55,7 +51,6 @@ export function parseExcel(file: File): Promise<Transaction[]> {
 
         const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
 
-        // Find header row
         const headerRowIndex = rows.findIndex(
           (row) => row[0]?.toString().trim().toLowerCase() === "date"
         );
@@ -66,6 +61,7 @@ export function parseExcel(file: File): Promise<Transaction[]> {
         const narrationIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "narration");
         const withdrawalIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "withdrawal amt.");
         const depositIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "deposit amt.");
+        const closingBalanceIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "closing balance"); // NEW
 
         const summaryRowIndex = rows.findIndex(
           (row) => row[0]?.toString().trim().toLowerCase() === "statement summary  :-"
@@ -81,12 +77,18 @@ export function parseExcel(file: File): Promise<Transaction[]> {
 
             const withdrawal = parseFloat(row[withdrawalIndex] ?? "0") || 0;
             const deposit = parseFloat(row[depositIndex] ?? "0") || 0;
+            const closingBalance =
+              closingBalanceIndex !== -1
+                ? parseFloat(row[closingBalanceIndex] ?? "0") || 0
+                : 0;
+
             const amount = deposit > 0 ? deposit : -withdrawal;
 
             return {
               date: parsedDate,
               description: row[narrationIndex] ?? "",
               amount,
+              closingBalance, 
             };
           })
           .filter((t): t is Transaction => t !== null);
