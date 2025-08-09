@@ -6,6 +6,42 @@ export type Transaction = {
   amount: number;
 };
 
+
+function parseDateValue(value: any): Date | null {
+  if (!value) return null;
+
+  // Excel serial date handling
+  if (typeof value === "number") {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (!parsed) return null;
+    return new Date(parsed.y, parsed.m - 1, parsed.d);
+  }
+
+  // DD/MM/YY or DD/MM/YYYY
+  if (typeof value === "string") {
+    const parts = value.trim().split(/[\/\-]/);
+    if (parts.length === 3) {
+      const day = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      let year = parseInt(parts[2], 10);
+
+      // FIX: convert 2-digit years to 2000+
+      if (year < 100) {
+        year += 2000;
+      }
+
+      if (!isNaN(day) && !isNaN(month) && !isNaN(year)) {
+        return new Date(year, month, day);
+      }
+    }
+  }
+
+  // Fallback
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+
 export function parseExcel(file: File): Promise<Transaction[]> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -19,7 +55,7 @@ export function parseExcel(file: File): Promise<Transaction[]> {
 
         const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
 
-        // 1️⃣ Find header row
+        // Find header row
         const headerRowIndex = rows.findIndex(
           (row) => row[0]?.toString().trim().toLowerCase() === "date"
         );
@@ -31,32 +67,29 @@ export function parseExcel(file: File): Promise<Transaction[]> {
         const withdrawalIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "withdrawal amt.");
         const depositIndex = headers.findIndex((h) => h?.toString().trim().toLowerCase() === "deposit amt.");
 
-        // 2️⃣ Find summary start
         const summaryRowIndex = rows.findIndex(
-          (row) => row[0]?.toString().trim().toLowerCase().startsWith("statement summary")
+          (row) => row[0]?.toString().trim().toLowerCase() === "statement summary  :-"
         );
 
-        // If no summary row, just go till the end
         const lastRowIndex = summaryRowIndex !== -1 ? summaryRowIndex : rows.length;
 
-        // 3️⃣ Process valid transactions
         const transactions: Transaction[] = rows
-          .slice(headerRowIndex + 1, lastRowIndex) // between header & summary
-          .filter((row) => {
-            const dateValue = row[dateIndex];
-            return dateValue && !isNaN(new Date(dateValue).getTime());
-          })
+          .slice(headerRowIndex + 1, lastRowIndex)
           .map((row) => {
+            const parsedDate = parseDateValue(row[dateIndex]);
+            if (!parsedDate) return null; // skip invalid dates
+
             const withdrawal = parseFloat(row[withdrawalIndex] ?? "0") || 0;
             const deposit = parseFloat(row[depositIndex] ?? "0") || 0;
             const amount = deposit > 0 ? deposit : -withdrawal;
 
             return {
-              date: new Date(row[dateIndex]),
+              date: parsedDate,
               description: row[narrationIndex] ?? "",
               amount,
             };
-          });
+          })
+          .filter((t): t is Transaction => t !== null);
 
         resolve(transactions);
       } catch (err) {
